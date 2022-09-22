@@ -1,1 +1,5 @@
-pyinstaller --onefile webservice.py --add-data 'C:\Users\Shadow\AppData\Local\Programs\Python\Python310\Lib\site-packages\librosa\util\example_data\registry.txt;librosa/util/example_data' --add-data 'C:\Users\Shadow\AppData\Local\Programs\Python\Python310\Lib\site-packages\librosa\util\example_data\index.json;librosa/util/example_data' --clean --noconsole --name C14-webservice
+pyinstaller --onefile webservice.py `
+--add-data 'C:\Users\Shadow\AppData\Local\Programs\Python\Python310\Lib\site-packages\librosa\util\example_data\registry.txt;librosa/util/example_data' `
+--add-data 'C:\Users\Shadow\AppData\Local\Programs\Python\Python310\Lib\site-packages\librosa\util\example_data\index.json;librosa/util/example_data' `
+--add-data 'C:\Users\Shadow\AppData\Local\Programs\Python\Python310\Lib\site-packages\setuptools\_distutils\*;setuptools/_distutils' `
+--clean --noconsole --name C14-webservice

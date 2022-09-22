@@ -154,6 +154,8 @@ class SoundCapture:
                         val = 0
                     if numpy.greater(self.spectrum_min, val):
                         self.spectrum_min = val
+                    if numpy.greater(val,self.spectrum_max):
+                        self.spectrum_max = val
                         
             # on ramène sur une échelle de couleur 0-255
             # 255 => 0dB et 0 => -80dB (engin spectrum_min)
@@ -162,8 +164,8 @@ class SoundCapture:
                 toto = []
                 for db in f:
                     if self.spectrum_min != 0:
-                        tmp = numpy.divide(-255.0, self.spectrum_min)
-                        tmp = numpy.multiply(db, tmp)
+                        tmp = numpy.divide(-255.0, self.spectrum_max - self.spectrum_min)
+                        tmp = numpy.multiply(db - self.spectrum_min, tmp)
                         tmp = numpy.add(tmp, 255.0)
                     else:
                         tmp = 0
