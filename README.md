@@ -23,7 +23,7 @@ Local sound capture and real-time spectrogram server (`C14-webservice` executabl
 | POST | `/stop` | stop capture |
 | GET | `/wave?ms=50&points=300` | min/max envelope of the last `ms` milliseconds |
 | GET | `/envelope?since=&bucket=160` | continuous min/max envelope, no gaps nor duplicates |
-| GET | `/spectrum?since=&bins=75&fmin=&fmax=&db_min=-100&db_max=0&limit=200` | new spectrogram frames, base64 `uint8` (`count × bins`, low frequencies first) |
+| GET | `/spectrum?since=&bins=75&fmin=&fmax=&db_min=-100&db_max=0&limit=200&scale=linear` | new spectrogram frames, base64 `uint8` (`count × bins`, low frequencies first); `scale=log` for octave-wide bands from 50 Hz |
 | POST | `/save` | `{"seconds": 10, "dir": "C:\\...", "wav": true, "png": true}` writes WAV + full-resolution PNG |
 | POST | `/shutdown` | stop the server |
 
