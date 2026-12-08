@@ -1,4 +1,4 @@
-# Compile C14-webservice.exe (dist\C14-webservice.exe).
+﻿# Compile C14-webservice.exe (dist\C14-webservice.exe).
 # Prérequis : python -m venv .venv ; .venv\Scripts\python -m pip install -r requirements-dev.txt
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
