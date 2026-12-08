@@ -18,8 +18,8 @@ class FakeCapture:
     """Imite AudioCapture : alimente le moteur avec un sinus à la demande."""
 
     def __init__(self):
-        self.devices = [Device(3, "Haut-parleurs [Loopback]", "Windows WASAPI", "loopback", 2, RATE, True),
-                        Device(5, "Micro", "Windows WASAPI", "input", 1, RATE)]
+        self.devices = [Device("3", "Haut-parleurs [Loopback]", "Windows WASAPI", "loopback", 2, RATE, True),
+                        Device("5", "Micro", "Windows WASAPI", "input", 1, RATE)]
         self.engine = None
         self.device = None
         self.stream_id = 0
@@ -27,10 +27,10 @@ class FakeCapture:
     def list_devices(self, all_apis=False):
         return self.devices
 
-    def find_device(self, index=None, name=None):
+    def find_device(self, id=None, name=None):
         for d in self.devices:
-            if (index is not None and d.index == index) or (name and d.name == name) \
-                    or (index is None and not name and d.default):
+            if (id is not None and d.id == id) or (name and d.name == name) \
+                    or (id is None and not name and d.default):
                 return d
         raise CaptureError("introuvable")
 
@@ -78,12 +78,12 @@ def test_devices_and_start_default(api):
     code, out = api("/devices")
     assert code == 200 and out["devices"][0]["kind"] == "loopback"
     code, out = api("/start", {})
-    assert code == 200 and api.capture.device.index == 3
+    assert code == 200 and api.capture.device.id == "3"
 
 
 def test_start_by_name_and_unknown(api):
     assert api("/start", {"name": "Micro"})[0] == 200
-    assert api.capture.device.index == 5
+    assert api.capture.device.id == "5"
     code, out = api("/start", {"name": "Mic"})   # pas de correspondance partielle
     assert code == 422 and "introuvable" in out["error"]
 

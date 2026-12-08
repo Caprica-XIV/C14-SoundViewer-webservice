@@ -1,0 +1,2 @@
+# Scripts shell : toujours en fins de ligne Unix, même extraits sous Windows
+*.sh text eol=lf

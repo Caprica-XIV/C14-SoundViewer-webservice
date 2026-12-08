@@ -8,6 +8,7 @@ if (-not (Test-Path $py)) { throw "venv introuvable : créer .venv et installer 
 & $py -m pytest -q
 if ($LASTEXITCODE -ne 0) { throw "tests en échec, compilation annulée" }
 
-& $py -m PyInstaller --onefile --noconsole --clean --noconfirm --name C14-webservice webservice.py
+# --collect-data soundcard : fichiers *.py.h lus par soundcard au démarrage (backend de secours)
+& $py -m PyInstaller --onefile --noconsole --clean --noconfirm --collect-data soundcard --name C14-webservice webservice.py
 if ($LASTEXITCODE -ne 0) { throw "échec PyInstaller" }
 Get-Item dist\C14-webservice.exe | Select-Object Name, @{n = "Mo"; e = { [math]::Round($_.Length / 1MB, 1) } }

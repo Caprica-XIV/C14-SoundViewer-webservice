@@ -1,3 +1,5 @@
 -r requirements.txt
+# soundcard aussi sous Windows : permet de tester le backend Linux (--backend soundcard)
+soundcard>=0.4.4
 pytest
 pyinstaller

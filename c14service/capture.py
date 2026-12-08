@@ -1,14 +1,18 @@
-"""Capture audio Windows via PyAudioWPatch (PortAudio avec loopback WASAPI).
+"""Capture audio multi-plateforme.
 
-Le loopback WASAPI capture directement ce qui sort des haut-parleurs, sans
-« Mixage stéréo » ni câble virtuel. Particularité : Windows n'envoie AUCUNE
-donnée pendant les silences ; on comble alors les trous avec des zéros pour que
-le temps continue d'avancer.
+La partie spécifique au système est déléguée à un *backend* :
+- Windows : ``wasapi`` (PyAudioWPatch, loopback WASAPI) ;
+- Linux   : ``soundcard`` (PulseAudio / PipeWire, sources « monitor »).
+
+``AudioCapture`` gère le reste : moteur d'analyse, boucle de traitement, comblement
+des silences pour les backends qui n'envoient rien quand rien ne joue.
 """
 import logging
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
+from typing import Callable, Protocol
 
 import numpy as np
 
@@ -16,9 +20,10 @@ from .engine import AudioEngine
 
 logger = logging.getLogger(__name__)
 
-WASAPI = "Windows WASAPI"
 SILENCE_GAP = 0.1   # s sans données avant de combler avec du silence
 TICK = 0.025        # s entre deux passes d'analyse
+
+BlockCallback = Callable[[np.ndarray, bool], None]   # (bloc float32 (n, canaux), débordement)
 
 
 class CaptureError(Exception):
@@ -27,8 +32,8 @@ class CaptureError(Exception):
 
 @dataclass(frozen=True)
 class Device:
-    index: int
-    name: str
+    id: str          # identifiant propre au backend (peut changer d'une session à l'autre)
+    name: str        # nom lisible, stable : c'est lui que le plugin mémorise
     api: str
     kind: str        # "loopback" (sortie capturée) ou "input" (micro, entrée ligne…)
     channels: int
@@ -39,16 +44,41 @@ class Device:
         return asdict(self)
 
 
+class Stream(Protocol):
+    def is_active(self) -> bool: ...
+    def close(self) -> None: ...
+
+
+class Backend(Protocol):
+    name: str
+    fills_silence: bool   # True : le loopback n'envoie rien pendant les silences, à combler
+
+    def list_devices(self, all_apis: bool = False) -> list[Device]: ...
+    def open(self, device: Device, on_block: BlockCallback) -> Stream: ...
+    def close(self) -> None: ...
+
+
+def sort_devices(devices: list[Device], preferred_api: str) -> list[Device]:
+    """Loopback par défaut d'abord, puis les autres loopbacks, puis les entrées."""
+    return sorted(devices, key=lambda d: (not d.default, d.kind != "loopback", d.api != preferred_api, d.name))
+
+
+def default_backend() -> Backend:
+    if sys.platform == "win32":
+        from .backends.wasapi import WasapiBackend
+        return WasapiBackend()
+    from .backends.soundcard_backend import SoundcardBackend
+    return SoundcardBackend()
+
+
 class AudioCapture:
-    def __init__(self, buffer_seconds: float = 30.0, n_fft: int = 2048, hop: int = 512, pa_module=None) -> None:
-        if pa_module is None:
-            import pyaudiowpatch as pa_module
-        self._pa_mod = pa_module
+    def __init__(self, buffer_seconds: float = 30.0, n_fft: int = 2048, hop: int = 512,
+                 backend: Backend | None = None) -> None:
+        self.backend = backend if backend is not None else default_backend()
         self.buffer_seconds = buffer_seconds
         self.n_fft = n_fft
         self.hop = hop
-        self._pa = None
-        self._stream = None
+        self._stream: Stream | None = None
         self._stop = threading.Event()
         self._worker = None
         self._lock = threading.RLock()
@@ -59,80 +89,43 @@ class AudioCapture:
         self.overflows = 0
         self.error: str | None = None
 
-    # --- Périphériques ------------------------------------------------------
     @property
     def running(self) -> bool:
         return self._stream is not None
 
-    def _instance(self, refresh: bool = False):
-        """Instance PortAudio. ``refresh`` relit la liste des périphériques (impossible pendant une capture)."""
-        if refresh and self._pa is not None and not self.running:
-            self._pa.terminate()
-            self._pa = None
-        if self._pa is None:
-            self._pa = self._pa_mod.PyAudio()
-        return self._pa
-
+    # --- Périphériques ------------------------------------------------------
     def list_devices(self, all_apis: bool = False) -> list[Device]:
-        """Périphériques capturables. Par défaut WASAPI seulement (loopbacks + entrées), le plus fiable."""
         with self._lock:
-            pa = self._instance(refresh=True)
-            try:
-                default_lb = pa.get_default_wasapi_loopback()["index"]
-            except Exception:
-                default_lb = None
-            devices = []
-            for i in range(pa.get_device_count()):
-                d = pa.get_device_info_by_index(i)
-                if d["maxInputChannels"] < 1:
-                    continue
-                api = pa.get_host_api_info_by_index(d["hostApi"])["name"]
-                if api != WASAPI and not all_apis:
-                    continue
-                kind = "loopback" if d.get("isLoopbackDevice") else "input"
-                devices.append(Device(index=i, name=d["name"], api=api, kind=kind,
-                                      channels=int(d["maxInputChannels"]),
-                                      rate=int(d["defaultSampleRate"]),
-                                      default=(i == default_lb)))
-            # Loopback par défaut d'abord, puis les autres loopbacks, puis les entrées.
-            devices.sort(key=lambda dv: (not dv.default, dv.kind != "loopback", dv.api != WASAPI, dv.name))
-            return devices
+            return self.backend.list_devices(all_apis)
 
-    def find_device(self, index: int | None = None, name: str | None = None) -> Device:
-        """Trouve un périphérique par index ou par nom exact. Sans critère : loopback de la sortie par défaut."""
+    def find_device(self, id: str | None = None, name: str | None = None) -> Device:
+        """Trouve un périphérique par id ou par nom exact. Sans critère : loopback de la sortie par défaut."""
         devices = self.list_devices(all_apis=True)
-        if index is not None:
-            match = [d for d in devices if d.index == index]
+        if id is not None:
+            match = [d for d in devices if d.id == str(id)]
         elif name:
             match = [d for d in devices if d.name == name]
         else:
             match = [d for d in devices if d.default] or [d for d in devices if d.kind == "loopback"]
         if not match:
-            raise CaptureError(f"périphérique introuvable (index={index}, name={name!r})")
-        return match[0]   # déjà trié : WASAPI en premier
+            raise CaptureError(f"périphérique introuvable (id={id!r}, name={name!r})")
+        return match[0]   # liste déjà triée par le backend : API préférée en premier
 
     # --- Capture ------------------------------------------------------------
     def start(self, device: Device) -> None:
         """(Re)démarre la capture sur ``device``. Les données précédentes sont effacées."""
         with self._lock:
             self.stop()
-            pa = self._instance()
             engine = AudioEngine(device.rate, device.channels, self.buffer_seconds, self.n_fft, self.hop)
-            channels = device.channels
-            pa_continue = self._pa_mod.paContinue
-            overflow_flag = self._pa_mod.paInputOverflow
 
-            def callback(in_data, frame_count, time_info, status):
-                if status & overflow_flag:
+            def on_block(block: np.ndarray, overflow: bool = False) -> None:
+                if overflow:
                     self.overflows += 1
-                engine.feed(np.frombuffer(in_data, dtype=np.float32).reshape(-1, channels))
+                engine.feed(block)
                 self._last_data = time.monotonic()
-                return (None, pa_continue)
 
             try:
-                stream = pa.open(format=self._pa_mod.paFloat32, channels=channels, rate=device.rate,
-                                 input=True, input_device_index=device.index,
-                                 frames_per_buffer=1024, stream_callback=callback)
+                stream = self.backend.open(device, on_block)
             except Exception as e:
                 self.error = f"ouverture impossible : {e}"
                 raise CaptureError(self.error) from e
@@ -143,11 +136,12 @@ class AudioCapture:
             self.error = None
             self._last_data = time.monotonic()
             self._stop.clear()
-            self._worker = threading.Thread(target=self._work, args=(engine, stream, device),
+            fill = self.backend.fills_silence and device.kind == "loopback"
+            self._worker = threading.Thread(target=self._work, args=(engine, stream, fill),
                                             name="C14 analyse", daemon=True)
             self._worker.start()
-            logger.info("Capture démarrée : %s [%s] %d Hz, %d canaux", device.name, device.kind,
-                        device.rate, device.channels)
+            logger.info("Capture démarrée [%s] : %s (%s) %d Hz, %d canaux", self.backend.name,
+                        device.name, device.kind, device.rate, device.channels)
 
     def stop(self) -> None:
         with self._lock:
@@ -157,7 +151,6 @@ class AudioCapture:
                 self._worker = None
             if self._stream is not None:
                 try:
-                    self._stream.stop_stream()
                     self._stream.close()
                 except Exception as e:
                     logger.warning("Fermeture du flux : %s", e)
@@ -167,15 +160,13 @@ class AudioCapture:
     def close(self) -> None:
         self.stop()
         with self._lock:
-            if self._pa is not None:
-                self._pa.terminate()
-                self._pa = None
+            self.backend.close()
 
-    def _work(self, engine: AudioEngine, stream, device: Device) -> None:
-        """Boucle d'analyse : met à jour le spectrogramme et comble les silences du loopback."""
+    def _work(self, engine: AudioEngine, stream: Stream, fill_silence: bool) -> None:
+        """Boucle d'analyse : met à jour le spectrogramme et comble les silences si besoin."""
         while not self._stop.wait(TICK):
             try:
-                if device.kind == "loopback":
+                if fill_silence:
                     gap = time.monotonic() - self._last_data
                     if gap > SILENCE_GAP:
                         n = int(gap * engine.rate)
@@ -193,8 +184,9 @@ class AudioCapture:
 
     def status(self) -> dict:
         eng = self.engine
-        st = {"running": self.running, "stream_id": self.stream_id, "error": self.error,
-              "device": self.device.to_dict() if self.device else None, "overflows": self.overflows}
+        st = {"running": self.running, "backend": self.backend.name, "stream_id": self.stream_id,
+              "error": self.error, "device": self.device.to_dict() if self.device else None,
+              "overflows": self.overflows}
         if eng is not None:
             peak, rms = eng.levels()
             st.update({"rate": eng.rate, "channels": eng.channels, "samples": eng.audio.written,

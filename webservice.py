@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 from c14service import __version__
-from c14service.capture import AudioCapture, CaptureError
+from c14service.capture import AudioCapture, CaptureError, default_backend
 from c14service.server import DEFAULT_SAVE_DIR, C14App, C14HTTPServer
 
 logger = logging.getLogger("c14service")
@@ -49,6 +49,16 @@ def already_running(host: str, port: int) -> bool:
         return False
 
 
+def make_backend(name: str):
+    if name == "wasapi":
+        from c14service.backends.wasapi import WasapiBackend
+        return WasapiBackend()
+    if name == "soundcard":
+        from c14service.backends.soundcard_backend import SoundcardBackend
+        return SoundcardBackend()
+    return default_backend()
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="C14 webservice : capture audio et spectrogramme temps réel")
     p.add_argument("--host", default="127.0.0.1")
@@ -60,6 +70,8 @@ def main(argv=None) -> int:
     p.add_argument("--hop", type=int, default=512, help="décalage entre trames (résolution temporelle)")
     p.add_argument("--save-dir", default=str(DEFAULT_SAVE_DIR))
     p.add_argument("--autostart", action="store_true", help="démarre la capture du loopback par défaut")
+    p.add_argument("--backend", choices=["auto", "wasapi", "soundcard"], default="auto",
+                   help="auto : wasapi sous Windows, soundcard (PulseAudio/PipeWire) ailleurs")
     p.add_argument("--log-file", default=None)
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
@@ -67,7 +79,12 @@ def main(argv=None) -> int:
     setup_logging(args.log_file, args.verbose)
     logger.info("C14 webservice %s sur %s:%d", __version__, args.host, args.port)
 
-    capture = AudioCapture(args.buffer_seconds, args.n_fft, args.hop)
+    try:
+        backend = make_backend(args.backend)
+    except ImportError as e:
+        logger.error("Bibliothèque audio manquante pour le backend %s : %s", args.backend, e)
+        return 3
+    capture = AudioCapture(args.buffer_seconds, args.n_fft, args.hop, backend=backend)
     app = C14App(capture, Path(args.save_dir))
     try:
         httpd = C14HTTPServer((args.host, args.port), app)

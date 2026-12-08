@@ -3,7 +3,7 @@
 Routes
   GET  /status                         état de la capture, niveaux crête/RMS
   GET  /devices[?all=1]                périphériques capturables
-  POST /start   {"index": n} | {"name": "..."} | {}   démarre (défaut : loopback de la sortie par défaut)
+  POST /start   {"name": "..."} | {"id": "..."} | {}   démarre (défaut : loopback de la sortie par défaut)
   POST /stop                           arrête la capture
   GET  /wave?ms=&points=               enveloppe min/max des dernières ms (affichage « oscilloscope »)
   GET  /envelope?since=&bucket=        enveloppe continue, sans trou ni doublon (affichage défilant)
@@ -74,11 +74,13 @@ class C14App:
             all_apis = query.get("all", ["0"])[0] in ("1", "true")
             return {"devices": [d.to_dict() for d in self.capture.list_devices(all_apis)]}
         if route == ("POST", "/start"):
-            index = body.get("index")
-            if index is not None and not isinstance(index, int):
-                raise ApiError(400, "index doit être un entier")
+            dev_id, name = body.get("id"), body.get("name")
+            if dev_id is not None and not isinstance(dev_id, (str, int)):
+                raise ApiError(400, "id doit être une chaîne")
+            if name is not None and not isinstance(name, str):
+                raise ApiError(400, "name doit être une chaîne")
             try:
-                device = self.capture.find_device(index=index, name=body.get("name"))
+                device = self.capture.find_device(id=None if dev_id is None else str(dev_id), name=name)
                 self.capture.start(device)
             except CaptureError as e:
                 raise ApiError(422, str(e))
