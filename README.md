@@ -1,6 +1,6 @@
-# C14-webservice
+# C14-SoundViewer-webservice
 
-Local sound capture and real-time spectrogram server for the
+Local sound capture and real-time spectrogram server (`C14-webservice` executable) for the
 [EDMC-C14-SoundViewer](https://github.com/Caprica-XIV/EDMC-C14-SoundViewer) plugin.
 
 - Captures what your speakers play, or any input device (microphone, line in):
