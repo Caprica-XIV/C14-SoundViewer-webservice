@@ -58,3 +58,8 @@ Without a console (compiled Windows exe), logs go to `%LOCALAPPDATA%\C14-webserv
 
 Capture code lives in `c14service/backends/` (one module per OS family); everything else
 (ring buffer, analysis, HTTP API) is platform-independent and covered by tests that need no audio hardware.
+
+## Contact
+
+Open an issue here, or reach me on [Bluesky](https://bsky.app/profile/cmdxiv.bsky.social)
+or [twitter](https://twitter.com/CmdrXiv).
