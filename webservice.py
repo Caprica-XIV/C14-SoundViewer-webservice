@@ -81,8 +81,9 @@ def main(argv=None) -> int:
 
     try:
         backend = make_backend(args.backend)
-    except ImportError as e:
-        logger.error("Bibliothèque audio manquante pour le backend %s : %s", args.backend, e)
+    except Exception as e:
+        # Bibliothèque absente, ou serveur son injoignable (soundcard se connecte à PulseAudio dès l'import).
+        logger.error("Backend audio %s indisponible : %s", args.backend, e)
         return 3
     capture = AudioCapture(args.buffer_seconds, args.n_fft, args.hop, backend=backend)
     app = C14App(capture, Path(args.save_dir))
