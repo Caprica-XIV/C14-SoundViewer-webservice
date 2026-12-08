@@ -1,4 +1,5 @@
 """Traitement du signal : spectrogramme (FFT glissante, fréquence linéaire), enveloppe, niveaux."""
+import functools
 import math
 
 import numpy as np
@@ -68,13 +69,22 @@ class Spectrogram:
             added += k1 - k0
 
 
-def reduce_bins(db_rows: np.ndarray, freqs: np.ndarray, n_out: int, fmin: float, fmax: float) -> np.ndarray:
-    """Réduit chaque trame à ``n_out`` bandes de fréquence linéaires entre fmin et fmax.
+LOG_FMIN = 50.0   # Hz : borne basse de l'échelle logarithmique (en dessous, rien d'utile et log(0) impossible)
+SCALES = ("linear", "log")
 
+
+def reduce_bins(db_rows: np.ndarray, freqs: np.ndarray, n_out: int, fmin: float, fmax: float,
+                scale: str = "linear") -> np.ndarray:
+    """Réduit chaque trame à ``n_out`` bandes de fréquence entre fmin et fmax.
+
+    ``linear`` : bandes de même largeur en Hz (les motifs gardent leurs proportions) ;
+    ``log`` : bandes de même largeur en octaves (graves détaillés, proche de l'oreille).
     Chaque bande garde le maximum de ses composantes (un pic étroit reste visible).
     Retourne un tableau (n_trames, n_out), basses fréquences en premier.
     """
     n_out = max(1, int(n_out))
+    if scale == "log":
+        return _reduce_bins_log(db_rows, freqs, n_out, fmin, fmax)
     sel = np.nonzero((freqs >= fmin) & (freqs <= fmax))[0]
     if len(sel) == 0:
         return np.full((len(db_rows), n_out), DB_FLOOR, dtype=np.float32)
@@ -84,6 +94,40 @@ def reduce_bins(db_rows: np.ndarray, freqs: np.ndarray, n_out: int, fmin: float,
     edges = np.floor(np.linspace(lo, hi, n_out + 1)[:-1]).astype(np.intp)
     edges = np.minimum(edges, hi - 1) - lo
     return np.maximum.reduceat(db_rows[:, lo:hi], edges, axis=1).astype(np.float32)
+
+
+def log_band_edges(fmin: float, fmax: float, n_out: int) -> np.ndarray:
+    """Limites (Hz) des ``n_out`` bandes logarithmiques, ``n_out + 1`` valeurs croissantes."""
+    lo = max(float(fmin), LOG_FMIN)
+    hi = max(float(fmax), lo * 1.01)
+    return np.geomspace(lo, hi, n_out + 1)
+
+
+@functools.lru_cache(maxsize=32)
+def _log_index(fmin: float, fmax: float, n_out: int, df: float, n_bins: int) -> tuple[np.ndarray, np.ndarray]:
+    """Composantes FFT de chaque bande log : (indices concaténés, début de chaque bande dans ces indices).
+
+    Une bande prend les composantes dont la fréquence est dans [bord bas, bord haut) ; si elle n'en
+    contient aucune (bande plus étroite que la résolution FFT, dans les graves), elle prend la
+    composante la plus proche de son centre géométrique : pas de trou, pas de décalage.
+    """
+    e = log_band_edges(fmin, fmax, n_out)
+    lo = np.ceil(e[:-1] / df).astype(np.intp)
+    hi = np.ceil(e[1:] / df).astype(np.intp)
+    center = np.round(np.sqrt(e[:-1] * e[1:]) / df).astype(np.intp)
+    empty = hi <= lo
+    starts = np.clip(np.where(empty, center, lo), 0, n_bins - 1)
+    ends = np.clip(np.where(empty, starts + 1, hi), starts + 1, n_bins)
+    index = np.concatenate([np.arange(s, t) for s, t in zip(starts, ends)])
+    offsets = np.concatenate([[0], np.cumsum(ends - starts)[:-1]]).astype(np.intp)
+    return index, offsets
+
+
+def _reduce_bins_log(db_rows: np.ndarray, freqs: np.ndarray, n_out: int, fmin: float, fmax: float) -> np.ndarray:
+    if len(db_rows) == 0:
+        return np.empty((0, n_out), dtype=np.float32)
+    index, offsets = _log_index(float(fmin), float(fmax), n_out, float(freqs[1] - freqs[0]), len(freqs))
+    return np.maximum.reduceat(db_rows[:, index], offsets, axis=1).astype(np.float32)
 
 
 def db_to_u8(db: np.ndarray, db_min: float, db_max: float) -> np.ndarray:

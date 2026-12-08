@@ -102,6 +102,14 @@ def test_spectrum_stream(api):
     assert out2["first"] == out["next"] and out2["count"] > 0
 
 
+def test_spectrum_log_scale(api):
+    api("/start", {})
+    api.capture.push(0.3)
+    code, out = api("/spectrum?bins=40&since=0&scale=log")
+    assert code == 200 and out["scale"] == "log" and out["count"] > 0
+    assert api("/spectrum?scale=mel")[0] == 400
+
+
 def test_wave_and_envelope(api):
     api("/start", {})
     api.capture.push(0.3)

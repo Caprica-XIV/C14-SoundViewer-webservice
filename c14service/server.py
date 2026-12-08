@@ -7,7 +7,7 @@ Routes
   POST /stop                           arrête la capture
   GET  /wave?ms=&points=               enveloppe min/max des dernières ms (affichage « oscilloscope »)
   GET  /envelope?since=&bucket=        enveloppe continue, sans trou ni doublon (affichage défilant)
-  GET  /spectrum?since=&bins=&fmin=&fmax=&db_min=&db_max=&limit=   nouvelles trames du spectrogramme
+  GET  /spectrum?since=&bins=&fmin=&fmax=&db_min=&db_max=&limit=&scale=linear|log   nouvelles trames du spectrogramme
   POST /save    {"seconds": 10, "dir": "...", "wav": true, "png": true}   enregistre sur demande
   POST /shutdown                       arrête le serveur
 """
@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
+from .analysis import SCALES
 from .capture import AudioCapture, CaptureError
 
 logger = logging.getLogger(__name__)
@@ -101,6 +102,9 @@ class C14App:
         if route == ("GET", "/spectrum"):
             eng = self._engine()
             nyquist = eng.rate / 2
+            scale = query.get("scale", ["linear"])[0]
+            if scale not in SCALES:
+                raise ApiError(400, f"scale doit valoir {' ou '.join(SCALES)}")
             data = eng.spectrum_since(
                 since=_num(query, "since", None, cast=int),
                 limit=_num(query, "limit", 200, 1, 5000, int),
@@ -109,6 +113,7 @@ class C14App:
                 fmax=_num(query, "fmax", nyquist, 0.0, nyquist),
                 db_min=_num(query, "db_min", -100.0, -200.0, 50.0),
                 db_max=_num(query, "db_max", 0.0, -200.0, 50.0),
+                scale=scale,
             )
             return {"stream_id": self.capture.stream_id, "rate": eng.rate, **data}
         if route == ("POST", "/save"):

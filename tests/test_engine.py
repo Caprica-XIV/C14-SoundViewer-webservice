@@ -1,4 +1,5 @@
 import base64
+import math
 import wave
 
 import numpy as np
@@ -85,6 +86,38 @@ def test_reduce_bins_keeps_narrow_peak():
     assert red.shape == (len(rows), 50)
     assert red[-1].argmax() == 25   # 5 kHz au milieu de 0-10 kHz
     assert red[-1].max() == pytest.approx(rows[-1].max())
+
+
+@pytest.mark.parametrize("freq", [100.0, 5000.0])
+def test_reduce_bins_log_places_tone_in_right_band(freq):
+    eng = AudioEngine(RATE, 1, 2)
+    eng.feed(tone(freq, 0.3, channels=1)); eng.process()
+    rows = eng.spectro.frames.read(0, eng.spectro.frames.written)[1]
+    n, fmax = 120, 16000.0
+    red = analysis.reduce_bins(rows, eng.spectro.freqs, n, 0, fmax, scale="log")
+    assert red.shape == (len(rows), n)
+    expected = math.log(freq / analysis.LOG_FMIN) / math.log(fmax / analysis.LOG_FMIN) * n
+    # Dans les graves, une composante FFT (23 Hz) couvre plusieurs bandes log : le pic est un bloc
+    # de bandes de même valeur. La fréquence attendue doit tomber dans ce bloc (à une bande près).
+    peak = np.nonzero(red[-1] == red[-1].max())[0]
+    assert peak[0] - 1 <= expected <= peak[-1] + 2
+
+
+def test_reduce_bins_log_has_no_empty_bands_in_the_bass():
+    """Bandes plus étroites que la résolution FFT (graves) : remplies par la composante la plus proche."""
+    eng = AudioEngine(RATE, 1, 2)
+    eng.feed(tone(80.0, 0.3, channels=1)); eng.process()
+    rows = eng.spectro.frames.read(0, eng.spectro.frames.written)[1]
+    red = analysis.reduce_bins(rows, eng.spectro.freqs, 300, 0, 16000, scale="log")
+    assert np.all(red[-1] > analysis.DB_FLOOR)
+    assert red[-1].max() == pytest.approx(rows[-1].max())   # le pic n'est pas perdu
+
+
+def test_log_band_edges():
+    e = analysis.log_band_edges(0, 16000, 10)
+    assert len(e) == 11 and e[0] == analysis.LOG_FMIN and e[-1] == pytest.approx(16000)
+    ratios = e[1:] / e[:-1]
+    assert np.allclose(ratios, ratios[0])     # même largeur en octaves
 
 
 # --- API du moteur ------------------------------------------------------------

@@ -79,10 +79,11 @@ class AudioEngine:
                 "max": np.round(mono.max(axis=1), 4).tolist()}
 
     def spectrum_since(self, since: int | None, limit: int, bins: int,
-                       fmin: float, fmax: float, db_min: float, db_max: float) -> dict:
+                       fmin: float, fmax: float, db_min: float, db_max: float,
+                       scale: str = "linear") -> dict:
         """Nouvelles trames du spectrogramme depuis l'indice ``since``.
 
-        Chaque trame est réduite à ``bins`` bandes linéaires entre fmin et fmax, convertie
+        Chaque trame est réduite à ``bins`` bandes (``scale`` : linear ou log) entre fmin et fmax, convertie
         en niveaux 0-255 (db_min -> 0, db_max -> 255). ``data`` : base64 de
         ``count * bins`` octets, trame par trame, basses fréquences en premier.
         """
@@ -97,9 +98,9 @@ class AudioEngine:
             since = max(end - limit, frames.oldest)
             skipped = True
         first, rows = frames.read(since, end)
-        reduced = analysis.reduce_bins(rows, self.spectro.freqs, bins, fmin, fmax)
+        reduced = analysis.reduce_bins(rows, self.spectro.freqs, bins, fmin, fmax, scale)
         levels = analysis.db_to_u8(reduced, db_min, db_max)
-        return {"first": first, "next": first + len(rows), "count": len(rows), "bins": int(bins),
+        return {"first": first, "next": first + len(rows), "count": len(rows), "bins": int(bins), "scale": scale,
                 "skipped": skipped, "frame_rate": self.spectro.frame_rate,
                 "data": base64.b64encode(levels.tobytes()).decode("ascii")}
 
